@@ -477,7 +477,11 @@ dialog::backdrop { background: rgba(0, 0, 0, .6); }
     var now = Date.now();
     if (store.demo) { renderSend("ok", "예시 모드 · 서버로 안 보냄"); }
     var due = now - lastStatusAt > CFG.refreshMin * 60000;
-    if (level !== lastSentLevel || due) {
+    // 단계가 바뀌어도 minSendSec(기본 30초)에 한 번까지만 보내요. 인원이 기준선 근처에서 오락가락할 때
+    // 5초마다 서버에 쓰다가 Firestore 무료 한도(하루 쓰기 2만 회)를 넘기는 일을 막아요.
+    // 못 보낸 변화는 다음 차례에 지금 단계로 보내고, 전송이 실패했을 때도 이 간격으로 다시 시도해요.
+    var changed = level !== lastSentLevel && now - lastStatusAt >= (Number(CFG.minSendSec) || 0) * 1000;
+    if (changed || due) {
       lastSentLevel = level; lastStatusAt = now;
       if (!store.demo) renderSend("warn", "보내는 중");
       store.writeStatus(room.id, level, count).then(function () {

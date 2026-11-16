@@ -4,7 +4,7 @@
   "use strict";
 
   var C = window.APP_CONFIG || {};
-  var COUNTER = Object.assign({ intervalSec: 5, minScore: 0.5, heartbeatSec: 60, refreshMin: 5 }, C.counter || {});
+  var COUNTER = Object.assign({ intervalSec: 5, minScore: 0.5, heartbeatSec: 60, refreshMin: 5, minSendSec: 30 }, C.counter || {});
   // config.js에 적은 기본 교실 목록. 관리 화면에서 추가·삭제한 내용은 아래 mergeAll()이 겹쳐서 보여줘요.
   var rooms = (C.rooms || []).map(function (r) {
     return Object.assign({ normalAt: 8, busyAt: 16, desc: "", hours: "", title: "" }, r);
@@ -24,6 +24,35 @@
   var STALE_MS = COUNTER.refreshMin * 60000 * 2 + 120000;
   // 관리 화면: 이 시간 넘게 신호가 없으면 '꺼짐'
   var OFFLINE_MS = Math.max(COUNTER.heartbeatSec * 3000, 120000);
+
+  // ---------- 시계 보정 ----------
+  // 전자칠판 시계가 틀려 있으면 '정보 없음' 판단이 어긋나요.
+  // (시계가 빠르면 전부 '정보 없음'으로, 느리면 꺼진 태블릿이 계속 정상으로 보여요.)
+  // 그래서 사이트 서버가 응답에 적어 주는 시각(Date)과 이 기기 시각의 차이를 재 두고,
+  // 시간 계산에는 그만큼 보정한 시각을 써요. 서버에 못 물어보면 보정 없이 기기 시각 그대로 써요.
+  var clockOffset = 0;   // 서버 시각 - 이 기기 시각 (ms)
+  function nowMs() { return Date.now() + clockOffset; }
+  function syncClock(done) {
+    if (demo) return;    // 예시 모드는 이 기기 시각으로 만든 가짜 데이터라 보정하면 안 돼요
+    try {
+      var x = new XMLHttpRequest();
+      var t0 = Date.now();
+      // 주소 뒤 숫자는 브라우저에 저장된 옛 응답을 쓰지 않게 하려는 거예요
+      x.open("HEAD", "config.js?_=" + t0, true);
+      x.timeout = 10000;
+      x.onload = function () {
+        var t1 = Date.now();
+        var server = Date.parse(x.getResponseHeader("Date") || "");
+        if (!server || t1 - t0 > 10000) return;
+        // Date는 초 단위라 평균 0.5초를 더하고, 요청이 오간 시간의 가운데를 기준으로 삼아요.
+        // 5초 안쪽 차이는 재는 오차로 보고 무시해요.
+        var off = Math.round(server + 500 - (t0 + t1) / 2);
+        clockOffset = Math.abs(off) < 5000 ? 0 : off;
+        if (done) done(clockOffset);
+      };
+      x.send();
+    } catch (e) {}
+  }
 
   function room(id) {
     for (var i = 0; i < rooms.length; i++) if (rooms[i].id === id) return rooms[i];
@@ -125,7 +154,7 @@
 
   // 전자칠판에 보여줄 최종 상태
   function effective(st, now) {
-    now = now || Date.now();
+    now = now || nowMs();
     if (!st) return { level: null, source: "none", at: 0 };
     if (isLevel(st.override)) return { level: st.override, source: "override", at: st.overrideAt || 0 };
     if (isLevel(st.level) && st.updatedAt && now - st.updatedAt < STALE_MS) {
@@ -139,7 +168,7 @@
 
   function ago(ms, now) {
     if (!ms) return "기록 없음";
-    now = now || Date.now();
+    now = now || nowMs();
     var s = Math.max(0, Math.round((now - ms) / 1000));
     if (s < 15) return "방금";
     if (s < 60) return s + "초 전";
@@ -437,6 +466,8 @@
     isLevel: isLevel,
     ago: ago,
     clock: clock,
+    now: nowMs,
+    syncClock: syncClock,
     el: el,
     demo: demo,
     store: store,

@@ -437,7 +437,7 @@
 
   // ---------- 그리기 ----------
   function render() {
-    var now = Date.now();
+    var now = A.now();   // 이 기기 시계가 틀려도 맞게: 서버 시각에 맞춘 시각
     // 교실 목록(추가·삭제 반영)을 한 번 받은 뒤에 그려요.
     var list = gotInfo ? A.mergeAll(infoMap) : [];
     if (sigOf(list) !== builtSig) buildTable(list);
@@ -691,6 +691,8 @@
   }
 
   render();
+  A.syncClock(render);
+  setInterval(function () { A.syncClock(render); }, 600000);
   if (A.demo) { $("demoBanner").hidden = false; $("logout").hidden = true; }
 
   A.store({ auth: true }).then(function (s) {

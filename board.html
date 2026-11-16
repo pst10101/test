@@ -366,7 +366,7 @@
 
   // ---------- 그리기 ----------
   function render() {
-    var now = Date.now();
+    var now = A.now();   // 칠판 시계가 틀려도 맞게: 서버 시각에 맞춘 시각 (common.js의 시계 보정)
     // 교실 목록(추가·삭제 반영)을 한 번 받은 뒤에 그려요. 지운 교실이 잠깐 보이는 걸 막기 위해서예요.
     var list = gotInfo ? A.mergeAll(infoMap) : [];
     if (sigOf(list) !== builtSig) build(list);
@@ -420,7 +420,7 @@
     return "아직 정보가 없어요";
   }
   function fillDetail(id) {
-    var now = Date.now();
+    var now = A.now();
     var r = null;
     curList.forEach(function (x) { if (x.id === id) r = x; });
     if (!r) { closeDetail(); return; }   // 보는 중에 담당자가 교실을 지운 경우
@@ -463,6 +463,9 @@
 
   render();
   setInterval(render, 20000);
+  // 칠판 시계가 틀려도 '정보 없음' 판단이 맞도록 서버 시각과의 차이를 재요 (10분마다 다시 확인)
+  A.syncClock(render);
+  setInterval(function () { A.syncClock(render); }, 600000);
   // 교실 정보가 8초 안에 안 오면 config.js 기본 목록으로라도 보여줘요
   setTimeout(function () { if (!gotInfo) { gotInfo = true; render(); } }, 8000);
 
