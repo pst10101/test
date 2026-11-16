@@ -35,7 +35,9 @@
   .legend .pill { font-size: calc(var(--u) * 2.1); padding: calc(var(--u) * .5) calc(var(--u) * 1.4); }
   .legend .pill + .pill { margin-left: var(--u); }
   .legend .pill::before { width: calc(var(--u) * 1.1); height: calc(var(--u) * 1.1); margin-right: calc(var(--u) * .8); }
-  .clock { font-family: var(--font-display); font-size: calc(var(--u) * 7); line-height: 1; font-variant-numeric: tabular-nums; }
+  .clock { font-family: var(--font-display); font-size: calc(var(--u) * 7); line-height: 1; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  /* 초가 바뀔 때 시계와 옆의 범례가 좌우로 흔들리지 않게 숫자 칸의 너비를 고정해요 */
+  .clock .dg { display: inline-block; width: 1ch; text-align: center; }
 
   .main { -webkit-flex: 1 1 auto; flex: 1 1 auto; min-height: 0; display: -webkit-flex; display: flex; }
 
@@ -177,7 +179,7 @@
         <span class="pill" data-l="busy">혼잡</span>
         <span class="pill" data-l="none">정보 없음</span>
       </div>
-      <div class="clock" id="clock">--:--</div>
+      <div class="clock" id="clock">--:--:--</div>
     </div>
   </header>
 
@@ -285,8 +287,28 @@
 
   // ---------- 시계 ----------
   function pad(n) { return (n < 10 ? "0" : "") + n; }
-  function tickClock() { var d = new Date(); $("clock").textContent = pad(d.getHours()) + ":" + pad(d.getMinutes()); }
-  tickClock(); setInterval(tickClock, 10000);
+  // 시:분:초. 숫자마다 칸을 따로 만들어 두고, 바뀐 숫자만 고쳐 써요.
+  var clockDigits = [];
+  (function () {
+    var c = $("clock");
+    c.textContent = "";
+    for (var i = 0; i < 6; i++) {
+      if (i === 2 || i === 4) c.appendChild(document.createTextNode(":"));
+      var s = A.el("span", "dg", "-");
+      clockDigits.push(s);
+      c.appendChild(s);
+    }
+  })();
+  function tickClock() {
+    var d = new Date();
+    var t = pad(d.getHours()) + pad(d.getMinutes()) + pad(d.getSeconds());
+    for (var i = 0; i < 6; i++) {
+      if (clockDigits[i].textContent !== t.charAt(i)) clockDigits[i].textContent = t.charAt(i);
+    }
+    // 다음 초가 시작되는 순간에 맞춰 다시 그려요 (1초를 건너뛰거나 두 번 보이지 않게)
+    setTimeout(tickClock, 1000 - d.getMilliseconds() + 20);
+  }
+  tickClock();
 
   // ---------- 층별 칸 (교실이 추가·삭제돼 목록이 바뀔 때만 다시 만들어요) ----------
   var tiles = {}, builtSig = null, gradeBtns = [];
