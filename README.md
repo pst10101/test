@@ -13,7 +13,7 @@
 | `counter.html` | **교실 태블릿 화면.** `counter.html?room=2-3`처럼 반마다 주소가 달라요. 사람 인식은 MediaPipe EfficientDet-Lite2를 써요 |
 | `admin.html` | **담당자 화면.** 태블릿 상태·배터리, 혼잡도 직접 설정, **반 추가·삭제**, 프로그램 정보 수정 |
 | `check.html` | 장비 점검 페이지. 사람 인식은 MediaPipe EfficientDet-Lite2를 써요 |
-| `check-yolo.html`, `counter-yolo.html` | 같은 화면의 비교용. YOLO11n ONNX로 사람을 찾아요 |
+| `check-yolo.html`, `counter-yolo.html` | 같은 화면의 비교용. YOLO11n ONNX로 사람을 찾아요. 화면의 **정확/빠름**으로 640 또는 416 입력을 고를 수 있어요 |
 | `check-cocossd.html`, `counter-cocossd.html` | 예전 COCO-SSD 인식 페이지 백업 |
 | `detect-mediapipe.js`, `detect-yolo.js`, `models/yolo11n.onnx` | 새 인식 엔진과 YOLO 모델 파일 |
 | `config.js` | **설정 파일.** 기본 교실 목록, Firebase 설정 (반 추가·삭제는 담당자 화면에서도 돼요) |
@@ -144,4 +144,4 @@ Cloudflare → **Workers & Pages** → 만들기 → **Pages** → 직접 업로
 - **정보 없음:** 태블릿에서 12분 넘게 소식이 없으면 전자칠판에 회색 '정보 없음'으로 바뀌어요.
   전자칠판 시계가 틀려 있어도 괜찮아요. 사이트 서버 시각에 맞춰서 판단해요. (칠판에 보이는 큰 시계는 칠판 기기의 시계 그대로예요.)
 - **인식 기준:** 사람을 너무 적게 세면 `config.js`의 `minScore`를 0.4로 낮춰 보세요.
-- **인식 엔진 비교:** 기본은 `check.html` / `counter.html`의 MediaPipe EfficientDet-Lite2예요. YOLO11n은 `check-yolo.html` / `counter-yolo.html`에서 비교할 수 있고, 화면의 엔진 이름과 인식 시간(ms)을 보면 돼요. 예전 COCO-SSD는 `check-cocossd.html` / `counter-cocossd.html`에 남겨 두었어요.
+- **인식 엔진 비교:** 기본은 `check.html` / `counter.html`의 MediaPipe EfficientDet-Lite2예요. YOLO11n은 `check-yolo.html` / `counter-yolo.html`에서 비교할 수 있고, 화면의 엔진 이름과 인식 시간(ms)을 보면 돼요. **정확**이 기본이고, 더 빠른 쪽이 필요하면 **빠름**을 누르면 돼요. 예전 COCO-SSD는 `check-cocossd.html` / `counter-cocossd.html`에 남겨 두었어요.

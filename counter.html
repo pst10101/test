@@ -157,6 +157,10 @@ dialog::backdrop { background: rgba(0, 0, 0, .6); }
     <p>카메라 권한을 물어보면 허용을 눌러 주세요. 태블릿은 교실 뒤쪽 높은 곳에서 교실 전체가 보이게 두고, 충전기를 꽂아 두세요.</p>
     <p class="chip" id="modelChip" data-s=""><i></i><span id="modelText">AI 모델 준비 중</span></p>
     <p class="chip" id="readyEngine" data-s=""><i></i><span>엔진: MediaPipe EfficientDet-Lite2</span></p>
+    <div class="actions" role="group" aria-label="인식 속도">
+      <button type="button" class="primary" id="modeAccurate">정확</button>
+      <button type="button" id="modeFast">빠름</button>
+    </div>
     <p class="err" id="readyErr" role="alert" hidden></p>
     <p class="err" id="removedNote" role="status" hidden>이 교실은 담당자 화면에서 삭제됐어요. 전자칠판에는 보이지 않아요.</p>
     <p class="auto-note" id="autoNote" role="status" hidden></p>
@@ -331,13 +335,37 @@ dialog::backdrop { background: rgba(0, 0, 0, .6); }
   var model = null;
   function showEngine(ms) {
     var backend = CrowdMediaPipe.backend() || "";
-    var text = "MediaPipe EfficientDet-Lite2" + (backend ? " · " + backend : "") + (ms != null ? " · " + ms + "ms" : "");
+    var name = CrowdMediaPipe.engineName() || "MediaPipe EfficientDet-Lite2";
+    var text = name + (backend ? " · " + backend : "") + (ms != null ? " · " + ms + "ms" : "");
     $("chipEngine").querySelector("span").textContent = text;
     $("chipEngine").dataset.s = backend === "GPU" ? "ok" : (backend ? "warn" : "");
     $("readyEngine").querySelector("span").textContent = "엔진: " + text;
     $("readyEngine").dataset.s = $("chipEngine").dataset.s;
-    $("stEngine").textContent = backend ? "MediaPipe · " + backend : "MediaPipe";
+    $("stEngine").textContent = backend ? name.replace("MediaPipe ", "") + " · " + backend : name;
+    var fast = CrowdMediaPipe.mode() === "fast";
+    $("modeAccurate").classList.toggle("primary", !fast);
+    $("modeFast").classList.toggle("primary", fast);
   }
+  function changeMode(mode) {
+    $("modeAccurate").disabled = true;
+    $("modeFast").disabled = true;
+    $("modelText").textContent = "AI 모델 준비 중";
+    $("modelChip").dataset.s = "";
+    return CrowdMediaPipe.setMode(mode).then(function () {
+      model = CrowdMediaPipe;
+      $("modelChip").dataset.s = "ok";
+      $("modelText").textContent = "AI 모델 준비됨";
+      showEngine();
+    }).catch(function () {
+      $("modelChip").dataset.s = "bad";
+      $("modelText").textContent = "AI 모델을 받지 못했어요";
+    }).then(function () {
+      $("modeAccurate").disabled = false;
+      $("modeFast").disabled = false;
+    });
+  }
+  $("modeAccurate").addEventListener("click", function () { changeMode("accurate"); });
+  $("modeFast").addEventListener("click", function () { changeMode("fast"); });
   var modelP = CrowdMediaPipe.load().then(function () {
     model = CrowdMediaPipe;
     $("modelChip").dataset.s = "ok";
@@ -508,9 +536,11 @@ dialog::backdrop { background: rgba(0, 0, 0, .6); }
     }
   }
 
+  var detectBusy = false;
   function tick() {
     if (!running) return;
-    if (document.hidden || !model || video.readyState < 2) { renderLevel(); schedule(); return; }
+    if (document.hidden || !model || video.readyState < 2 || detectBusy) { renderLevel(); schedule(); return; }
+    detectBusy = true;
     var t0 = performance.now();
     model.detect(video, { scoreThreshold: CFG.minScore, maxResults: 40 }).then(function (people) {
       times.push(performance.now() - t0); if (times.length > 10) times.shift();
@@ -522,7 +552,7 @@ dialog::backdrop { background: rgba(0, 0, 0, .6); }
       lastLevel = A.levelFromCount(room, lastCount);
       renderLevel();
       send(lastLevel, lastCount);
-    }).catch(function () {}).then(schedule);
+    }).catch(function () {}).then(function () { detectBusy = false; schedule(); });
   }
   function schedule() { clearTimeout(timer); if (running) timer = setTimeout(tick, CFG.intervalSec * 1000); }
 
