@@ -174,6 +174,8 @@ button:focus-visible, input:focus-visible { outline: 3px solid var(--accent); ou
   .stat.big .value { font-size: 32px; }
 }
 #engineLabel { margin: 0; color: var(--muted); font-size: 12.5px; font-family: var(--font-num); }
+.mode { display: flex; gap: 6px; }
+.mode button { min-height: 40px; padding: 8px 12px; }
 </style>
 </head>
 <body>
@@ -216,6 +218,10 @@ button:focus-visible, input:focus-visible { outline: 3px solid var(--accent); ou
       </div>
       <div class="controls">
         <button type="button" id="switchBtn" disabled>전면 카메라로 바꾸기</button>
+        <div class="mode" role="group" aria-label="인식 속도">
+          <button type="button" id="modeAccurate" class="primary">정확</button>
+          <button type="button" id="modeFast">빠름</button>
+        </div>
         <div class="slider">
           <label for="threshold">인식 기준</label>
           <input type="range" id="threshold" min="20" max="90" step="5" value="50">
@@ -404,7 +410,8 @@ button:focus-visible, input:focus-visible { outline: 3px solid var(--accent); ou
   const engineLabel = document.getElementById("engineLabel");
   function showEngine(extra) {
     const backend = (window.CrowdMediaPipe && CrowdMediaPipe.backend()) || "";
-    engineLabel.textContent = "엔진: MediaPipe EfficientDet-Lite2" + (backend ? " · " + backend : "") + (extra ? " · " + extra : "");
+    const name = (window.CrowdMediaPipe && CrowdMediaPipe.engineName()) || "MediaPipe EfficientDet-Lite2";
+    engineLabel.textContent = "엔진: " + name + (backend ? " · " + backend : "") + (extra ? " · " + extra : "");
   }
   (async () => {
     set("lib", "run", "");
@@ -521,9 +528,20 @@ button:focus-visible, input:focus-visible { outline: 3px solid var(--accent); ou
     }
   }
 
+  let busy = false;
+  let lastLoopAt = 0;
+  function scheduleLoop() {
+    if (!running) return;
+    if (video.requestVideoFrameCallback) video.requestVideoFrameCallback(() => loop());
+    else setTimeout(loop, 300);
+  }
   async function loop() {
     if (!running) return;
-    if (document.hidden || !model || video.readyState < 2) { setTimeout(loop, 500); return; }
+    if (document.hidden || !model || video.readyState < 2 || busy) { scheduleLoop(); return; }
+    const now = performance.now();
+    if (now - lastLoopAt < 300) { scheduleLoop(); return; }
+    busy = true;
+    lastLoopAt = now;
     const t0 = performance.now();
     let people = [];
     try { people = await model.detect(video, { scoreThreshold: Number(th.value) / 100, maxResults: 30 }); } catch (e) {}
@@ -537,7 +555,8 @@ button:focus-visible, input:focus-visible { outline: 3px solid var(--accent); ou
     document.getElementById("ms").textContent = avg;
     showEngine(Math.round(dt) + "ms");
     draw(people);
-    setTimeout(loop, 300);
+    busy = false;
+    scheduleLoop();
   }
 
   startBtn.addEventListener("click", async () => {
@@ -567,7 +586,7 @@ button:focus-visible, input:focus-visible { outline: 3px solid var(--accent); ou
     const now = new Date();
     lines.push("[혼잡도 장비 점검 결과] " + now.toLocaleString("ko-KR"));
     lines.push("주소: " + location.href);
-    lines.push("엔진: MediaPipe EfficientDet-Lite2" + (CrowdMediaPipe.backend() ? " · " + CrowdMediaPipe.backend() : ""));
+    lines.push("엔진: " + CrowdMediaPipe.engineName() + (CrowdMediaPipe.backend() ? " · " + CrowdMediaPipe.backend() : "") + " · " + (CrowdMediaPipe.mode() === "fast" ? "빠름" : "정확"));
     lines.push("기기: " + navigator.userAgent);
     lines.push("");
     for (const c of CHECKS) {
@@ -594,6 +613,30 @@ button:focus-visible, input:focus-visible { outline: 3px solid var(--accent); ou
     }
     setTimeout(() => { msg.textContent = ""; }, 2500);
   });
+
+  function paintMode() {
+    const fast = CrowdMediaPipe.mode() === "fast";
+    document.getElementById("modeAccurate").classList.toggle("primary", !fast);
+    document.getElementById("modeFast").classList.toggle("primary", fast);
+  }
+  async function changeMode(mode) {
+    document.getElementById("modeAccurate").disabled = true;
+    document.getElementById("modeFast").disabled = true;
+    engineLabel.textContent = "엔진: 바꾸는 중";
+    try {
+      await CrowdMediaPipe.setMode(mode);
+      model = CrowdMediaPipe;
+      showEngine();
+      paintMode();
+    } catch (e) {
+      engineLabel.textContent = "엔진: 바꾸지 못했어요";
+    }
+    document.getElementById("modeAccurate").disabled = false;
+    document.getElementById("modeFast").disabled = false;
+  }
+  document.getElementById("modeAccurate").addEventListener("click", () => changeMode("accurate"));
+  document.getElementById("modeFast").addEventListener("click", () => changeMode("fast"));
+  paintMode();
 
   set("camera", "idle", "‘카메라 켜고 점검 시작’ 버튼을 누르면 확인해요.");
   set("wake", "idle", "카메라를 켤 때 같이 확인해요.");

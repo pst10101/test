@@ -1,6 +1,8 @@
 # models
 
-`yolo11n.onnx` is the Ultralytics YOLO11n detector exported in this repository from the official `yolo11n.pt` weights:
+`yolo11n.onnx` is the default accurate Ultralytics YOLO11n detector (640 input). `yolo11n-416.onnx` is the faster 416-input export used by the on-page 빠름 toggle.
+
+Both were exported in this repository from the official `yolo11n.pt` weights:
 
 - weights: https://github.com/ultralytics/assets/releases/download/v8.3.0/yolo11n.pt
 - export: Ultralytics 8.4.251, `format=onnx`, `imgsz=640`, `opset=12`, `simplify=True`, `nms=False`
