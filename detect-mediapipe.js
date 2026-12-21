@@ -25,16 +25,42 @@
     return { w: src.width || 0, h: src.height || 0 };
   }
 
+  function rejectPending(err) {
+    var errObj = err || new Error("worker terminated");
+    Object.keys(pending).forEach(function (id) {
+      pending[id].reject(errObj);
+    });
+    pending = {};
+  }
+
+  function stopWorker() {
+    if (worker) {
+      var old = worker;
+      worker = null;
+      old.onmessage = null;
+      old.onerror = null;
+      try { old.terminate(); } catch (e) {}
+    }
+    rejectPending(new Error("worker terminated"));
+  }
+
   function callWorker(msg, transfer) {
     return new Promise(function (resolve, reject) {
+      if (!worker) { reject(new Error("worker unavailable")); return; }
       var id = nextId++;
       pending[id] = { resolve: resolve, reject: reject };
       msg.id = id;
-      worker.postMessage(msg, transfer || []);
+      try {
+        worker.postMessage(msg, transfer || []);
+      } catch (e) {
+        delete pending[id];
+        reject(e);
+      }
     });
   }
 
   function onWorkerMessage(ev) {
+    if (ev.target !== worker) return;
     var msg = ev.data || {};
     var slot = pending[msg.id];
     if (!slot) return;
@@ -44,13 +70,12 @@
   }
 
   function startWorker() {
-    worker = new Worker("detect-mediapipe-worker.js");
-    worker.onmessage = onWorkerMessage;
-    worker.onerror = function (e) {
-      Object.keys(pending).forEach(function (id) {
-        pending[id].reject(new Error(e.message || "worker failed"));
-      });
-      pending = {};
+    var w = new Worker("detect-mediapipe-worker.js");
+    worker = w;
+    w.onmessage = onWorkerMessage;
+    w.onerror = function (e) {
+      if (w !== worker) return;
+      rejectPending(new Error(e.message || "worker failed"));
     };
   }
 
@@ -118,7 +143,7 @@
     mode = mode === "fast" ? "fast" : "accurate";
     saveMode(mode);
     fallback = null;
-    if (worker) { try { worker.terminate(); } catch (e) {} worker = null; }
+    stopWorker();
     try {
       if (typeof Worker === "undefined") throw new Error("no worker");
       startWorker();
@@ -126,7 +151,7 @@
       info = ready.info;
       return Object.assign({ libUrl: "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.5.0/vision_bundle.js" }, info);
     } catch (e) {
-      if (worker) { try { worker.terminate(); } catch (e2) {} worker = null; }
+      stopWorker();
       var fb = await loadFallback(mode);
       return Object.assign({ libUrl: "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.5.0/vision_bundle.js" }, fb);
     }
