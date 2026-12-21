@@ -156,6 +156,7 @@ dialog::backdrop { background: rgba(0, 0, 0, .6); }
     <p class="demo-note" id="readyDemo" hidden>예시 모드예요. 사람 수는 세지만 서버로 보내지는 않아요.</p>
     <p>카메라 권한을 물어보면 허용을 눌러 주세요. 태블릿은 교실 뒤쪽 높은 곳에서 교실 전체가 보이게 두고, 충전기를 꽂아 두세요.</p>
     <p class="chip" id="modelChip" data-s=""><i></i><span id="modelText">AI 모델 준비 중</span></p>
+    <p class="chip" id="readyEngine" data-s=""><i></i><span>엔진: MediaPipe EfficientDet-Lite2</span></p>
     <p class="err" id="readyErr" role="alert" hidden></p>
     <p class="err" id="removedNote" role="status" hidden>이 교실은 담당자 화면에서 삭제됐어요. 전자칠판에는 보이지 않아요.</p>
     <p class="auto-note" id="autoNote" role="status" hidden></p>
@@ -176,6 +177,7 @@ dialog::backdrop { background: rgba(0, 0, 0, .6); }
         <span class="chip" id="chipSend"><i></i><span></span></span>
         <span class="chip" id="chipBat"><i></i><span></span></span>
         <span class="chip" id="chipWake"><i></i><span></span></span>
+        <span class="chip" id="chipEngine"><i></i><span>MediaPipe EfficientDet-Lite2</span></span>
       </div>
     </div>
 
@@ -196,6 +198,7 @@ dialog::backdrop { background: rgba(0, 0, 0, .6); }
     <div class="foot">
       <div class="stats">
         <span>마지막 전송 <b class="num" id="stSent">–</b></span>
+        <span>엔진 <b class="num" id="stEngine">MediaPipe</b></span>
         <span>인식 시간 <b class="num" id="stMs">–</b></span>
         <span>세는 간격 <b class="num" id="stInt"></b></span>
       </div>
@@ -239,6 +242,7 @@ dialog::backdrop { background: rgba(0, 0, 0, .6); }
 
 <script src="config.js"></script>
 <script src="common.js"></script>
+<script src="detect-mediapipe.js"></script>
 <script>
 (function () {
   "use strict";
@@ -325,23 +329,21 @@ dialog::backdrop { background: rgba(0, 0, 0, .6); }
 
   // ---------- AI 모델 미리 불러오기 ----------
   var model = null;
-  var modelP = A.loadFirst([
-    "https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.22.0/dist/tf.min.js",
-    "https://unpkg.com/@tensorflow/tfjs@4.22.0/dist/tf.min.js"
-  ]).then(function () {
-    return A.loadFirst([
-      "https://cdn.jsdelivr.net/npm/@tensorflow-models/coco-ssd@2.2.3/dist/coco-ssd.min.js",
-      "https://unpkg.com/@tensorflow-models/coco-ssd@2.2.3/dist/coco-ssd.min.js"
-    ]);
-  }).then(function () {
-    return tf.setBackend("webgl").catch(function () {}).then(function () { return tf.ready(); });
-  }).then(function () {
-    return cocoSsd.load({ base: "lite_mobilenet_v2" });
-  }).then(function (m) {
-    model = m;
+  function showEngine(ms) {
+    var backend = CrowdMediaPipe.backend() || "";
+    var text = "MediaPipe EfficientDet-Lite2" + (backend ? " · " + backend : "") + (ms != null ? " · " + ms + "ms" : "");
+    $("chipEngine").querySelector("span").textContent = text;
+    $("chipEngine").dataset.s = backend === "GPU" ? "ok" : (backend ? "warn" : "");
+    $("readyEngine").querySelector("span").textContent = "엔진: " + text;
+    $("readyEngine").dataset.s = $("chipEngine").dataset.s;
+    $("stEngine").textContent = backend ? "MediaPipe · " + backend : "MediaPipe";
+  }
+  var modelP = CrowdMediaPipe.load().then(function () {
+    model = CrowdMediaPipe;
     $("modelChip").dataset.s = "ok";
     $("modelText").textContent = "AI 모델 준비됨";
-    return m;
+    showEngine();
+    return model;
   }).catch(function () {
     $("modelChip").dataset.s = "bad";
     $("modelText").textContent = "AI 모델을 받지 못했어요";
@@ -510,10 +512,10 @@ dialog::backdrop { background: rgba(0, 0, 0, .6); }
     if (!running) return;
     if (document.hidden || !model || video.readyState < 2) { renderLevel(); schedule(); return; }
     var t0 = performance.now();
-    model.detect(video, 40, CFG.minScore).then(function (preds) {
+    model.detect(video, { scoreThreshold: CFG.minScore, maxResults: 40 }).then(function (people) {
       times.push(performance.now() - t0); if (times.length > 10) times.shift();
       $("stMs").textContent = avgMs() + "ms";
-      var people = preds.filter(function (p) { return p.class === "person"; });
+      showEngine(avgMs());
       draw(people);
       recent.push(people.length); if (recent.length > 3) recent.shift();
       lastCount = median(recent);

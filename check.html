@@ -173,6 +173,7 @@ button:focus-visible, input:focus-visible { outline: 3px solid var(--accent); ou
   .stat .value { font-size: 20px; }
   .stat.big .value { font-size: 32px; }
 }
+#engineLabel { margin: 0; color: var(--muted); font-size: 12.5px; font-family: var(--font-num); }
 </style>
 </head>
 <body>
@@ -198,6 +199,7 @@ button:focus-visible, input:focus-visible { outline: 3px solid var(--accent); ou
       <div class="panel-head">
         <h2 id="camTitle">카메라 인원 세기</h2>
         <p id="camLabel">카메라 꺼짐</p>
+        <p id="engineLabel">엔진: MediaPipe EfficientDet-Lite2 · 준비 중</p>
       </div>
       <div class="stage">
         <video id="video" playsinline muted hidden></video>
@@ -234,6 +236,7 @@ button:focus-visible, input:focus-visible { outline: 3px solid var(--accent); ou
   </div>
 </div>
 
+<script src="detect-mediapipe.js"></script>
 <script>
 (() => {
   "use strict";
@@ -242,7 +245,7 @@ button:focus-visible, input:focus-visible { outline: 3px solid var(--accent); ou
   const CHECKS = [
     { id: "https",   name: "보안 주소 (HTTPS)",  host: "이 페이지 주소" },
     { id: "lib",     name: "AI 라이브러리",       host: "cdn.jsdelivr.net" },
-    { id: "model",   name: "AI 모델 파일",        host: "모델 서버" },
+    { id: "model",   name: "AI 모델 파일",        host: "storage.googleapis.com" },
     { id: "gpu",     name: "그래픽 가속 (WebGL)", host: "태블릿 성능" },
     { id: "fbcode",  name: "Firebase 코드",       host: "www.gstatic.com" },
     { id: "fbdb",    name: "혼잡도 데이터 서버",  host: "firestore.googleapis.com" },
@@ -398,44 +401,14 @@ button:focus-visible, input:focus-visible { outline: 3px solid var(--accent); ou
 
   // ---------- 5. AI 라이브러리 + 모델 ----------
   let model = null;
+  const engineLabel = document.getElementById("engineLabel");
+  function showEngine(extra) {
+    const backend = (window.CrowdMediaPipe && CrowdMediaPipe.backend()) || "";
+    engineLabel.textContent = "엔진: MediaPipe EfficientDet-Lite2" + (backend ? " · " + backend : "") + (extra ? " · " + extra : "");
+  }
   (async () => {
     set("lib", "run", "");
     set("model", "idle", "라이브러리를 먼저 불러와요.");
-    const TF = [
-      "https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.22.0/dist/tf.min.js",
-      "https://unpkg.com/@tensorflow/tfjs@4.22.0/dist/tf.min.js",
-      "https://cdnjs.cloudflare.com/ajax/libs/tensorflow/4.22.0/tf.min.js",
-    ];
-    const COCO = [
-      "https://cdn.jsdelivr.net/npm/@tensorflow-models/coco-ssd@2.2.3/dist/coco-ssd.min.js",
-      "https://unpkg.com/@tensorflow-models/coco-ssd@2.2.3/dist/coco-ssd.min.js",
-    ];
-    let a, b;
-    try {
-      a = await loadFirst(TF);
-      b = await loadFirst(COCO);
-    } catch (e) {
-      const tried = (e.failed || []).join(", ");
-      set("lib", "bad", "AI 라이브러리를 받을 수 없어요. 막힌 곳: " + tried + ". 학교 필터에서 이 주소를 허용해야 해요.");
-      set("model", "bad", "라이브러리가 없어서 모델을 받을 수 없어요.");
-      set("gpu", webglOk ? "warn" : "bad", webglOk ? "WebGL은 켜져 있지만 라이브러리가 없어 시험하지 못했어요." : "WebGL을 쓸 수 없어요. 인식이 많이 느릴 거예요.");
-      return;
-    }
-    const failedAll = a.failed.concat(b.failed);
-    const used = hostOf(a.url);
-    if (failedAll.length) set("lib", "warn", failedAll.join(", ") + " 는 막혀 있어서 " + used + " 로 우회해서 불러왔어요.", used);
-    else set("lib", "ok", "AI 라이브러리를 불러왔어요.", used);
-
-    // 그래픽 가속
-    try {
-      await tf.setBackend("webgl");
-      await tf.ready();
-    } catch (e) {}
-    const backend = tf.getBackend();
-    if (backend === "webgl") set("gpu", "ok", "그래픽 가속으로 AI를 돌려요.");
-    else set("gpu", "warn", "그래픽 가속 없이 " + backend + " 방식으로 돌려요. 인식 시간이 길게 나올 수 있어요.");
-
-    // 모델: 실제로 어떤 서버에서 받는지 기록
     set("model", "run", "모델 파일을 받는 중이에요 (몇 MB).");
     const hosts = new Set();
     const origFetch = window.fetch;
@@ -444,10 +417,20 @@ button:focus-visible, input:focus-visible { outline: 3px solid var(--accent); ou
       return origFetch.apply(this, arguments);
     };
     try {
-      model = await withTimeout(cocoSsd.load({ base: "lite_mobilenet_v2" }), 60000, "1분 넘게 응답 없음");
-      set("model", "ok", "모델을 받았어요. 카메라를 켜면 바로 인식해요.", [...hosts].join(", ") || "모델 서버");
+      const info = await withTimeout(CrowdMediaPipe.load(), 60000, "1분 넘게 응답 없음");
+      model = CrowdMediaPipe;
+      const used = hostOf(info.libUrl);
+      set("lib", "ok", "AI 라이브러리를 불러왔어요.", used);
+      if (info.backend === "GPU") set("gpu", "ok", "그래픽 가속(GPU)으로 AI를 돌려요.");
+      else set("gpu", webglOk ? "warn" : "bad", webglOk ? "GPU를 쓰지 못해 CPU로 돌려요. 인식 시간이 길게 나올 수 있어요." : "WebGL을 쓸 수 없어요. 인식이 많이 느릴 거예요.");
+      set("model", "ok", "모델을 받았어요. 카메라를 켜면 바로 인식해요.", [...hosts].join(", ") || "storage.googleapis.com");
+      showEngine();
     } catch (e) {
-      set("model", "bad", "모델 파일을 받을 수 없어요 (" + e.message + "). 학교 필터에서 이 주소를 허용해야 해요.", [...hosts].join(", ") || "모델 서버");
+      const tried = (e.failed || []).join(", ");
+      set("lib", "bad", "AI 라이브러리를 받을 수 없어요" + (tried ? ". 막힌 곳: " + tried : "") + ". 학교 필터에서 cdn.jsdelivr.net 을 허용해야 해요.");
+      set("model", "bad", "모델 파일을 받을 수 없어요 (" + e.message + "). 학교 필터에서 storage.googleapis.com 을 허용해야 해요.", [...hosts].join(", ") || "storage.googleapis.com");
+      set("gpu", webglOk ? "warn" : "bad", webglOk ? "WebGL은 켜져 있지만 라이브러리가 없어 시험하지 못했어요." : "WebGL을 쓸 수 없어요. 인식이 많이 느릴 거예요.");
+      engineLabel.textContent = "엔진: MediaPipe EfficientDet-Lite2 · 불러오기 실패";
     } finally {
       window.fetch = origFetch;
     }
@@ -542,16 +525,17 @@ button:focus-visible, input:focus-visible { outline: 3px solid var(--accent); ou
     if (!running) return;
     if (document.hidden || !model || video.readyState < 2) { setTimeout(loop, 500); return; }
     const t0 = performance.now();
-    let preds = [];
-    try { preds = await model.detect(video, 30, Number(th.value) / 100); } catch (e) {}
+    let people = [];
+    try { people = await model.detect(video, { scoreThreshold: Number(th.value) / 100, maxResults: 30 }); } catch (e) {}
     const dt = performance.now() - t0;
     times.push(dt); if (times.length > 20) times.shift();
-    const people = preds.filter(p => p.class === "person");
     lastCount = people.length;
     maxCount = Math.max(maxCount, lastCount);
     document.getElementById("count").textContent = lastCount;
     document.getElementById("maxCount").textContent = maxCount;
-    document.getElementById("ms").textContent = Math.round(times.reduce((a, b) => a + b, 0) / times.length);
+    const avg = Math.round(times.reduce((a, b) => a + b, 0) / times.length);
+    document.getElementById("ms").textContent = avg;
+    showEngine(Math.round(dt) + "ms");
     draw(people);
     setTimeout(loop, 300);
   }
@@ -583,6 +567,7 @@ button:focus-visible, input:focus-visible { outline: 3px solid var(--accent); ou
     const now = new Date();
     lines.push("[혼잡도 장비 점검 결과] " + now.toLocaleString("ko-KR"));
     lines.push("주소: " + location.href);
+    lines.push("엔진: MediaPipe EfficientDet-Lite2" + (CrowdMediaPipe.backend() ? " · " + CrowdMediaPipe.backend() : ""));
     lines.push("기기: " + navigator.userAgent);
     lines.push("");
     for (const c of CHECKS) {
