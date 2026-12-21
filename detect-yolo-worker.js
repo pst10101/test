@@ -122,6 +122,15 @@ function decode(output, minScore, geom, sw, sh) {
   return people;
 }
 
+function disposeTensor(t) {
+  try { if (t && typeof t.dispose === "function") t.dispose(); } catch (e) {}
+}
+
+function disposeOutputs(results) {
+  if (!results) return;
+  Object.keys(results).forEach(function (k) { disposeTensor(results[k]); });
+}
+
 async function releaseSession(s) {
   try { if (s && s.release) await s.release(); } catch (e) {}
 }
@@ -132,9 +141,15 @@ async function warmup() {
   ctx.fillRect(0, 0, INPUT, INPUT);
   fillTensor();
   var tensor = new ort.Tensor("float32", inputData, [1, 3, INPUT, INPUT]);
-  var feeds = {};
-  feeds[session.inputNames[0]] = tensor;
-  await runSession(feeds);
+  var results = null;
+  try {
+    var feeds = {};
+    feeds[session.inputNames[0]] = tensor;
+    results = await runSession(feeds);
+  } finally {
+    disposeOutputs(results);
+    disposeTensor(tensor);
+  }
 }
 
 async function timeWarmup() {
@@ -210,12 +225,18 @@ self.onmessage = async function (ev) {
         var geom = letterbox(bmp, sw, sh);
         fillTensor();
         var tensor = new ort.Tensor("float32", inputData, [1, 3, INPUT, INPUT]);
-        var feeds = {};
-        feeds[session.inputNames[0]] = tensor;
-        var results = await runSession(feeds);
-        var found = decode(results[session.outputNames[0]], msg.scoreThreshold, geom, sw, sh);
-        if (found.length > msg.maxResults) found = found.slice(0, msg.maxResults);
-        return found;
+        var results = null;
+        try {
+          var feeds = {};
+          feeds[session.inputNames[0]] = tensor;
+          results = await runSession(feeds);
+          var found = decode(results[session.outputNames[0]], msg.scoreThreshold, geom, sw, sh);
+          if (found.length > msg.maxResults) found = found.slice(0, msg.maxResults);
+          return found;
+        } finally {
+          disposeOutputs(results);
+          disposeTensor(tensor);
+        }
       });
       if (bmp.close) bmp.close();
       self.postMessage({ type: "result", id: msg.id, people: people, backend: backend });

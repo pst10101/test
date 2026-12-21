@@ -25,16 +25,77 @@
     return { w: src.width || 0, h: src.height || 0 };
   }
 
+  var IOU_THRESH = 0.7;
+
+  function iou(a, b) {
+    var xx1 = Math.max(a[0], b[0]);
+    var yy1 = Math.max(a[1], b[1]);
+    var xx2 = Math.min(a[2], b[2]);
+    var yy2 = Math.min(a[3], b[3]);
+    var inter = Math.max(0, xx2 - xx1) * Math.max(0, yy2 - yy1);
+    var areaA = Math.max(0, a[2] - a[0]) * Math.max(0, a[3] - a[1]);
+    var areaB = Math.max(0, b[2] - b[0]) * Math.max(0, b[3] - b[1]);
+    return inter / (areaA + areaB - inter + 1e-9);
+  }
+
+  function nms(cands) {
+    cands.sort(function (a, b) { return b.score - a.score; });
+    var keep = [];
+    for (var i = 0; i < cands.length; i++) {
+      var ok = true;
+      for (var j = 0; j < keep.length; j++) {
+        if (iou(cands[i].xyxy, keep[j].xyxy) > IOU_THRESH) { ok = false; break; }
+      }
+      if (ok) keep.push(cands[i]);
+    }
+    return keep;
+  }
+
+  function disposeTensor(t) {
+    try { if (t && typeof t.dispose === "function") t.dispose(); } catch (e) {}
+  }
+
+  function disposeOutputs(results) {
+    if (!results) return;
+    Object.keys(results).forEach(function (k) { disposeTensor(results[k]); });
+  }
+
+  function rejectPending(err) {
+    var errObj = err || new Error("worker terminated");
+    Object.keys(pending).forEach(function (id) {
+      pending[id].reject(errObj);
+    });
+    pending = {};
+  }
+
+  function stopWorker() {
+    if (worker) {
+      var old = worker;
+      worker = null;
+      old.onmessage = null;
+      old.onerror = null;
+      try { old.terminate(); } catch (e) {}
+    }
+    rejectPending(new Error("worker terminated"));
+  }
+
   function callWorker(msg, transfer) {
     return new Promise(function (resolve, reject) {
+      if (!worker) { reject(new Error("worker unavailable")); return; }
       var id = nextId++;
       pending[id] = { resolve: resolve, reject: reject };
       msg.id = id;
-      worker.postMessage(msg, transfer || []);
+      try {
+        worker.postMessage(msg, transfer || []);
+      } catch (e) {
+        delete pending[id];
+        reject(e);
+      }
     });
   }
 
   function onWorkerMessage(ev) {
+    if (ev.target !== worker) return;
     var msg = ev.data || {};
     var slot = pending[msg.id];
     if (!slot) return;
@@ -44,13 +105,12 @@
   }
 
   function startWorker() {
-    worker = new Worker("detect-yolo-worker.js");
-    worker.onmessage = onWorkerMessage;
-    worker.onerror = function (e) {
-      Object.keys(pending).forEach(function (id) {
-        pending[id].reject(new Error(e.message || "worker failed"));
-      });
-      pending = {};
+    var w = new Worker("detect-yolo-worker.js");
+    worker = w;
+    w.onmessage = onWorkerMessage;
+    w.onerror = function (e) {
+      if (w !== worker) return;
+      rejectPending(new Error(e.message || "worker failed"));
     };
   }
 
@@ -92,29 +152,41 @@
           data[2 * n + i] = pix[p + 2] / 255;
         }
         var tensor = new ort.Tensor("float32", data, [1, 3, input, input]);
-        var feeds = {};
-        feeds[session.inputNames[0]] = tensor;
-        var out = await session.run(feeds);
-        var output = out[session.outputNames[0]];
-        var raw = output.data, dims = output.dims;
-        var channelsFirst = dims[1] < dims[2];
-        var num = channelsFirst ? dims[2] : dims[1];
-        var ch = channelsFirst ? dims[1] : dims[2];
-        function at(c, i) { return channelsFirst ? raw[c * num + i] : raw[i * ch + c]; }
-        var people = [];
-        for (var k = 0; k < num; k++) {
-          var score = at(4, k);
-          if (score < minScore) continue;
-          var cx = at(0, k), cy = at(1, k), w = at(2, k), h = at(3, k);
-          var x1 = Math.max(0, ((cx - w / 2) - left) / r);
-          var y1 = Math.max(0, ((cy - h / 2) - top) / r);
-          var x2 = Math.min(sw, ((cx + w / 2) - left) / r);
-          var y2 = Math.min(sh, ((cy + h / 2) - top) / r);
-          if (x2 - x1 < 1 || y2 - y1 < 1) continue;
-          people.push({ class: "person", score: score, bbox: [x1, y1, x2 - x1, y2 - y1] });
+        var out = null;
+        try {
+          var feeds = {};
+          feeds[session.inputNames[0]] = tensor;
+          out = await session.run(feeds);
+          var output = out[session.outputNames[0]];
+          var raw = output.data, dims = output.dims;
+          var channelsFirst = dims[1] < dims[2];
+          var num = channelsFirst ? dims[2] : dims[1];
+          var ch = channelsFirst ? dims[1] : dims[2];
+          function at(c, i) { return channelsFirst ? raw[c * num + i] : raw[i * ch + c]; }
+          var cands = [];
+          for (var k = 0; k < num; k++) {
+            var score = at(4, k);
+            if (score < minScore) continue;
+            var cx = at(0, k), cy = at(1, k), w = at(2, k), h = at(3, k);
+            cands.push({ score: score, xyxy: [cx - w / 2, cy - h / 2, cx + w / 2, cy + h / 2] });
+          }
+          var kept = nms(cands);
+          var people = [];
+          for (var m = 0; m < kept.length; m++) {
+            var b = kept[m].xyxy;
+            var x1 = Math.max(0, Math.min(sw, (b[0] - left) / r));
+            var y1 = Math.max(0, Math.min(sh, (b[1] - top) / r));
+            var x2 = Math.max(0, Math.min(sw, (b[2] - left) / r));
+            var y2 = Math.max(0, Math.min(sh, (b[3] - top) / r));
+            var bw = x2 - x1, bh = y2 - y1;
+            if (bw < 1 || bh < 1) continue;
+            people.push({ class: "person", score: kept[m].score, bbox: [x1, y1, bw, bh] });
+          }
+          return people.slice(0, maxResults);
+        } finally {
+          disposeOutputs(out);
+          disposeTensor(tensor);
         }
-        people.sort(function (a, b) { return b.score - a.score; });
-        return people.slice(0, maxResults);
       }
     };
     info = { engine: mode === "fast" ? "YOLO11n ONNX 416" : "YOLO11n ONNX 640", backend: "WASM", mode: mode };
@@ -125,7 +197,7 @@
     mode = mode === "fast" ? "fast" : "accurate";
     saveMode(mode);
     fallback = null;
-    if (worker) { try { worker.terminate(); } catch (e) {} worker = null; }
+    stopWorker();
     try {
       if (typeof Worker === "undefined" || typeof OffscreenCanvas === "undefined") throw new Error("no worker");
       startWorker();
@@ -133,7 +205,7 @@
       info = ready.info;
       return Object.assign({ libUrl: "https://cdn.jsdelivr.net/npm/onnxruntime-web@1.22.0/dist/ort.all.min.js" }, info);
     } catch (e) {
-      if (worker) { try { worker.terminate(); } catch (e2) {} worker = null; }
+      stopWorker();
       var fb = await loadFallback(mode);
       return Object.assign({ libUrl: "https://cdn.jsdelivr.net/npm/onnxruntime-web@1.22.0/dist/ort.all.min.js" }, fb);
     }
