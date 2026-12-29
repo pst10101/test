@@ -523,7 +523,7 @@
     mode = m;
     unsubs.push(store.onStatus(function (map) { statusMap = map; gotStatus = true; connErr = false; render(); },
       function () { connErr = true; render(); }));
-    unsubs.push(store.onRooms(function (map) { infoMap = map; gotInfo = true; render(); },
+    unsubs.push(store.onRooms(function (map) { infoMap = map; gotInfo = true; A.applySettings(map[A.SETTINGS_ID]); render(); },
       function () { gotInfo = true; render(); }));
   }
   function fallback() { if (mode !== "rest" && !A.demo) use(A.restStore(), "rest"); }

@@ -21,9 +21,21 @@
   ];
 
   // 전자칠판: 이 시간 넘게 소식이 없으면 '정보 없음'
-  var STALE_MS = COUNTER.refreshMin * 60000 * 2 + 120000;
+  // (업로드 주기를 담당자 화면에서 바꿀 수 있어서, 그때그때 지금 주기로 계산해요)
+  function staleMs() { return COUNTER.refreshMin * 60000 * 2 + 120000; }
   // 관리 화면: 이 시간 넘게 신호가 없으면 '꺼짐'
   var OFFLINE_MS = Math.max(COUNTER.heartbeatSec * 3000, 120000);
+
+  // ---------- 담당자 화면에서 바꾸는 설정 (업로드 주기 등) ----------
+  // rooms 모음 안의 "_settings" 문서에 저장해요. 새 모음을 만들면 Firestore 규칙도 고쳐야 해서,
+  // 이미 '누구나 읽고 담당자만 쓰는' rooms를 같이 써요. 교실 표시(custom)가 없어서 교실 목록에는 안 나와요.
+  var SETTINGS_ID = "_settings";
+  var DEFAULT_REFRESH_SEC = Math.round(COUNTER.refreshMin * 60);   // 담당자가 안 바꿨으면 config.js 값
+  function refreshSecOf(d) {
+    var s = d ? Number(d.refreshSec) : NaN;
+    return s >= 30 && s <= 1800 ? s : DEFAULT_REFRESH_SEC;
+  }
+  function applySettings(d) { COUNTER.refreshMin = refreshSecOf(d) / 60; }
 
   // ---------- 시계 보정 ----------
   // 전자칠판 시계가 틀려 있으면 '정보 없음' 판단이 어긋나요.
@@ -52,6 +64,31 @@
       };
       x.send();
     } catch (e) {}
+  }
+
+  // ---------- Firebase 무료 한도의 '하루' ----------
+  // 무료 한도는 미국 태평양 시간 자정에 초기화돼요 (한국 시간 오후 5시쯤, 서머타임 기간에는 오후 4시쯤).
+  var ptFormat = null;
+  try {
+    ptFormat = new Intl.DateTimeFormat("en-US", {
+      timeZone: "America/Los_Angeles", hourCycle: "h23",
+      year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit"
+    });
+    if (!ptFormat.formatToParts) ptFormat = null;
+  } catch (e) {}
+  function pacific(ms) {
+    var o = {};
+    if (ptFormat) ptFormat.formatToParts(new Date(ms)).forEach(function (p) { o[p.type] = p.value; });
+    else {
+      var d = new Date(ms - 8 * 3600000).toISOString();   // 옛날 브라우저: 겨울 시간(UTC-8)으로 계산
+      o = { year: d.slice(0, 4), month: d.slice(5, 7), day: d.slice(8, 10), hour: d.slice(11, 13), minute: d.slice(14, 16), second: d.slice(17, 19) };
+    }
+    return o;
+  }
+  // 오늘 한도가 시작된 시각과 다음 초기화 시각
+  function quotaWindow(ms) {
+    var p = pacific(ms), start = ms - ((p.hour % 24) * 3600 + p.minute * 60 + Number(p.second)) * 1000;
+    return { start: start, reset: start + 86400000 };
   }
 
   function room(id) {
@@ -157,7 +194,7 @@
     now = now || nowMs();
     if (!st) return { level: null, source: "none", at: 0 };
     if (isLevel(st.override)) return { level: st.override, source: "override", at: st.overrideAt || 0 };
-    if (isLevel(st.level) && st.updatedAt && now - st.updatedAt < STALE_MS) {
+    if (isLevel(st.level) && st.updatedAt && now - st.updatedAt < staleMs()) {
       return { level: st.level, source: "auto", at: st.updatedAt, count: st.count };
     }
     return { level: null, source: st.updatedAt ? "stale" : "none", at: st.updatedAt || 0 };
@@ -425,7 +462,11 @@
 
   var storeP = null;
   function store(opts) {
-    if (!storeP) storeP = demo ? Promise.resolve(demoStore()) : firebaseStore(opts || {});
+    if (!storeP) storeP = (demo ? Promise.resolve(demoStore()) : firebaseStore(opts || {})).then(function (s) {
+      // 교실 태블릿용: 담당자가 업로드 주기를 바꾸면 새로고침 없이 바로 따라가요
+      s.watchSettings = function () { return s.onRoomInfo(SETTINGS_ID, applySettings, function () {}); };
+      return s;
+    });
     return storeP;
   }
 
@@ -476,7 +517,11 @@
     loadScript: loadScript,
     loadFirst: loadFirst,
     authErrorText: authErrorText,
-    STALE_MS: STALE_MS,
+    staleMs: staleMs,
+    SETTINGS_ID: SETTINGS_ID,
+    refreshSecOf: refreshSecOf,
+    applySettings: applySettings,
+    quotaWindow: quotaWindow,
     OFFLINE_MS: OFFLINE_MS
   };
 })();

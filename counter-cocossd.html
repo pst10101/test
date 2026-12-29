@@ -355,6 +355,7 @@ dialog::backdrop { background: rgba(0, 0, 0, .6); }
   A.store({ auth: true }).then(function (s) {
     store = s;
     if (s.demo) $("readyDemo").hidden = false;
+    s.watchSettings();   // 담당자 화면에서 정한 업로드 주기를 받아와요
     s.onRoomInfo(room.id, function (info) {
       room = A.mergeRoom(baseRoom, info);
       var gone = A.isRemoved(info);
