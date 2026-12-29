@@ -76,7 +76,18 @@
   .room[data-l="none"] .room-lv { font-size: calc(var(--u) * 2.2); }
   .room-lv::before { content: ""; -webkit-flex: none; flex: none; width: calc(var(--u) * 1.4); height: calc(var(--u) * 1.4); border-radius: 50%; background: currentColor; margin-right: calc(var(--u) * .7); }
   .room-title { font-size: calc(var(--u) * 2.4); font-weight: 600; line-height: 1.25; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-  .room-hours { margin-top: auto; padding-top: calc(var(--u) * .5); font-size: calc(var(--u) * 1.8); color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  /* 지금 인원 ("약 12명"). 숫자만 크게 보여서 멀리서도 읽혀요 */
+  .room-cnt { -webkit-flex: none; flex: none; margin-top: auto; padding-top: calc(var(--u) * .4); font-size: calc(var(--u) * 2.2); font-weight: 600; line-height: 1; color: var(--l); white-space: nowrap; }
+  .room-cnt b { font-family: var(--font-display); font-weight: 400; font-size: calc(var(--u) * 4.8); line-height: 1; margin: 0 calc(var(--u) * .3) 0 calc(var(--u) * .5); }
+  .room-hours { -webkit-flex: none; flex: none; margin-top: auto; padding-top: calc(var(--u) * .5); font-size: calc(var(--u) * 1.8); color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .room-cnt:not([hidden]) + .room-hours { margin-top: 0; }
+  /* 한 층에 교실이 6개 이상이면 칸이 좁아서 단계 글자가 아랫줄로 내려가요. 프로그램 이름이 안 잘리게 줄 간격과 숫자를 줄여요 */
+  .floors.dense .room { padding: calc(var(--u) * 1.1) calc(var(--u) * 1.3); }
+  .floors.dense .room-top { margin-bottom: calc(var(--u) * .2); }
+  .floors.dense .room-lv { line-height: 1.2; }
+  .floors.dense .room-cnt { font-size: calc(var(--u) * 2); }
+  .floors.dense .room-cnt b { font-size: calc(var(--u) * 4); }
+  .floors.dense .room-hours { padding-top: calc(var(--u) * .3); line-height: 1.3; }
 
   .side { -webkit-flex: none; flex: none; width: calc(var(--u) * 40); display: -webkit-flex; display: flex; -webkit-flex-direction: column; flex-direction: column; min-height: 0; }
   .card { background: var(--surface); border: 1px solid var(--line); border-radius: calc(var(--u) * 1.6); padding: calc(var(--u) * 2); box-sizing: border-box; min-height: 0; }
@@ -88,6 +99,7 @@
   .quiet-item + .quiet-item { margin-top: var(--u); }
   .quiet-item b { font-family: var(--font-display); font-weight: 400; font-size: calc(var(--u) * 4.4); color: var(--free); line-height: 1; margin-right: calc(var(--u) * 1.4); -webkit-flex: none; flex: none; }
   .quiet-item span { font-size: calc(var(--u) * 2.2); font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+  .quiet-item .quiet-cnt { -webkit-flex: none; flex: none; margin-left: auto; padding-left: var(--u); color: var(--free); font-weight: 700; }
   .quiet-empty { margin: 0; color: var(--muted); font-size: calc(var(--u) * 2.2); }
   .guide { margin: 0; font-size: calc(var(--u) * 2.4); font-weight: 600; line-height: 1.45; }
   .status { display: -webkit-flex; display: flex; -webkit-align-items: center; align-items: center; font-size: calc(var(--u) * 1.6); color: var(--muted); margin-top: calc(var(--u) * 1.2); }
@@ -355,6 +367,7 @@
     var maxCols = 1;
     floors.forEach(function (f) { maxCols = Math.max(maxCols, list.filter(function (r) { return r.floor === f; }).length); });
     document.documentElement.style.setProperty("--cols", String(maxCols));
+    if (maxCols >= 6) $("floors").classList.add("dense"); else $("floors").classList.remove("dense");
 
     tiles = {};
     $("floors").innerHTML = "";
@@ -374,11 +387,15 @@
         var lv = A.el("span", "room-lv");
         top.appendChild(lv);
         var t = A.el("div", "room-title");
+        var cnt = A.el("div", "room-cnt");
+        var num = A.el("b");
+        cnt.appendChild(document.createTextNode("약")); cnt.appendChild(num); cnt.appendChild(document.createTextNode("명"));
+        cnt.hidden = true;
         var hrs = A.el("div", "room-hours");
-        d.appendChild(top); d.appendChild(t); d.appendChild(hrs);
+        d.appendChild(top); d.appendChild(t); d.appendChild(cnt); d.appendChild(hrs);
         tappable(d, function () { openDetail(r.id); });
         hall.appendChild(d);
-        tiles[r.id] = { box: d, lv: lv, title: t, hours: hrs };
+        tiles[r.id] = { box: d, lv: lv, title: t, cnt: cnt, num: num, hours: hrs };
       });
       sec.appendChild(h); sec.appendChild(hall);
       $("floors").appendChild(sec);
@@ -387,6 +404,8 @@
   }
 
   // ---------- 그리기 ----------
+  // 지금 인원 글자. 카메라 값이 없으면(정보 없음, 담당자가 직접 설정) 빈 글자예요.
+  function countText(e) { return typeof e.count === "number" ? "약 " + e.count + "명" : ""; }
   function render() {
     var now = A.now();   // 칠판 시계가 틀려도 맞게: 서버 시각에 맞춘 시각 (common.js의 시계 보정)
     // 교실 목록(추가·삭제 반영)을 한 번 받은 뒤에 그려요. 지운 교실이 잠깐 보이는 걸 막기 위해서예요.
@@ -400,9 +419,12 @@
       t.box.setAttribute("data-l", A.levelKey(it.e.level));
       t.lv.textContent = A.levelLabel(it.e.level);
       t.title.textContent = it.r.title;
+      var c = countText(it.e);
+      t.cnt.hidden = !c;
+      t.num.textContent = c ? String(it.e.count) : "";
       t.hours.textContent = it.r.hours || "";
       if (shown(it)) t.box.classList.remove("dim"); else t.box.classList.add("dim");
-      t.box.setAttribute("aria-label", it.r.name + ", " + it.r.title + ", " + A.levelLabel(it.e.level));
+      t.box.setAttribute("aria-label", it.r.name + ", " + it.r.title + ", " + A.levelLabel(it.e.level) + (c ? ", " + c : ""));
     });
 
     var q = $("quiet");
@@ -417,6 +439,8 @@
       var d = A.el("div", "quiet-item");
       d.appendChild(A.el("b", null, it.r.id));
       d.appendChild(A.el("span", null, it.r.title));
+      var c = countText(it.e);
+      if (c) d.appendChild(A.el("span", "quiet-cnt", c));
       tappable(d, function () { openDetail(it.r.id); });
       q.appendChild(d);
     });
@@ -437,7 +461,7 @@
   // ---------- 교실 상세 팝업 ----------
   function stateText(e, now) {
     if (e.source === "override") return "담당자가 직접 알려줬어요 · " + A.ago(e.at, now);
-    if (e.source === "auto") return (typeof e.count === "number" ? "카메라 기준 약 " + e.count + "명 · " : "") + A.ago(e.at, now) + " 갱신";
+    if (e.source === "auto") return (countText(e) ? "카메라 기준 " + countText(e) + " · " : "") + A.ago(e.at, now) + " 갱신";
     if (e.source === "stale") return "최근 소식이 없어요 · 마지막 " + A.ago(e.at, now);
     return "아직 정보가 없어요";
   }
