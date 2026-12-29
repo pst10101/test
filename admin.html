@@ -107,19 +107,10 @@
   /* Firebase 사용량 · 업로드 주기 */
   .fb-body { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); gap: 20px 28px; padding: 16px; align-items: start; }
   .fb-col { display: grid; gap: 14px; min-width: 0; }
-  .meter { display: grid; gap: 6px; }
-  .meter-top { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; flex-wrap: wrap; font-size: 14px; }
-  .meter-top b { font-weight: 600; }
-  .meter-top .num { color: var(--muted); font-size: 13px; }
-  .meter-top .num strong { color: var(--fg); font-size: 20px; font-weight: 600; }
-  .bar { --m: var(--accent); height: 10px; border-radius: 4px; overflow: hidden; background: var(--hall); background: color-mix(in srgb, var(--m) 18%, var(--surface)); }
-  .bar i { display: block; height: 100%; width: 0; background: var(--m); border-radius: 0 4px 4px 0; }
-  .bar[data-s="warn"] { --m: var(--normal); }
-  .bar[data-s="bad"] { --m: var(--busy); }
   .field select { font: inherit; color: var(--fg); background: var(--bg); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; min-height: 44px; width: 100%; }
   .fc { margin: 0; background: var(--hall); border-radius: 10px; padding: 10px 12px; font-size: 13.5px; line-height: 1.6; }
   .fc b { font-weight: 600; }
-  .fb-col a { color: var(--accent); font-weight: 600; }
+  .fb-col .use-link { justify-self: start; display: inline-flex; align-items: center; min-height: 44px; padding: 8px 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); color: var(--fg); font-weight: 600; text-decoration: none; }
   .toast { position: fixed; left: 50%; bottom: calc(20px + env(safe-area-inset-bottom, 0px)); transform: translateX(-50%); background: var(--fg); color: var(--bg); padding: 10px 16px; border-radius: 10px; font-size: 14px; font-weight: 600; z-index: 20; }
 </style>
 </head>
@@ -167,26 +158,14 @@
     <div class="panel-head">
       <div>
         <h2 id="fbTitle">Firebase 사용량과 업로드 주기</h2>
-        <p>사용량은 구글이 직접 잰 Firebase 공식 수치예요. 업로드 주기는 저장하면 태블릿에 바로 적용돼요.</p>
+        <p>공식 사용량은 Firebase 화면에서 볼 수 있어요. 업로드 주기는 저장하면 태블릿에 바로 적용돼요.</p>
       </div>
     </div>
     <div class="fb-body">
       <div class="fb-col">
-        <div class="fb-col" id="useOn" hidden>
-          <div class="meter">
-            <div class="meter-top"><b id="mwLab">오늘 쓰기</b><span class="num" id="mwNum"></span></div>
-            <div class="bar" id="mwBar" role="meter" aria-labelledby="mwLab" aria-valuemin="0" aria-valuemax="100"><i></i></div>
-          </div>
-          <div class="meter">
-            <div class="meter-top"><b id="mrLab">오늘 읽기</b><span class="num" id="mrNum"></span></div>
-            <div class="bar" id="mrBar" role="meter" aria-labelledby="mrLab" aria-valuemin="0" aria-valuemax="100"><i></i></div>
-          </div>
-          <p class="hint" id="useNote"></p>
-        </div>
-        <p class="hint" id="useMsg"></p>
-        <p class="err" id="useErr" role="alert" hidden></p>
-        <div id="useBtnBox"><button type="button" id="useBtn">구글 계정으로 공식 사용량 보기</button></div>
-        <p class="hint" id="fbConsoleBox"><a id="fbConsole" target="_blank" rel="noopener">Firebase 콘솔 열기</a></p>
+        <a class="use-link" id="useLink" target="_blank" rel="noopener">Firebase 공식 사용량 열기</a>
+        <p class="hint">구글 계정을 고르는 화면이 나오면 <b>Firebase 프로젝트 주인 계정</b>을 고르세요. 읽기(Reads)와 쓰기(Writes) 횟수가 나와요.</p>
+        <p class="fc" id="useNote"></p>
       </div>
       <form class="fb-col" id="setForm" novalidate>
         <div class="field"><label for="sRefresh">업로드 주기 (전자칠판 인원수 갱신)</label><select id="sRefresh"></select></div>
@@ -564,121 +543,19 @@
     return { refreshSec: A.refreshSecOf(d), boards: intIn(d.boards, 0, 50, 3), hours: intIn(d.hours, 1, 24, 5) };
   }
 
-  function setMeter(p, n, max) {
-    var pct = pctOf(n, max);
-    var num = $(p + "Num"), bar = $(p + "Bar");
-    num.textContent = "";
-    num.appendChild(A.el("strong", null, fmt(n)));
-    num.appendChild(document.createTextNode(" / " + fmt(max) + "회 · " + pct + "%" + (pct >= 100 ? " 한도 초과" : pct >= 90 ? " 거의 다 씀" : pct >= 70 ? " 주의" : "")));
-    bar.dataset.s = pct >= 90 ? "bad" : pct >= 70 ? "warn" : "";
-    bar.firstElementChild.style.width = Math.min(100, n / max * 100) + "%";
-    bar.setAttribute("aria-valuenow", Math.min(100, pct));
-    bar.setAttribute("aria-valuetext", fmt(n) + "회, 한도의 " + pct + "%");
-  }
-  // ---------- 구글 공식 사용량 (Cloud Monitoring) ----------
-  // 담당자 로그인과는 따로, 구글 계정에서 '사용량 읽기' 권한만 잠깐 받아와요. (약 1시간 뒤 만료, 저장하지 않아요)
-  var USE_SCOPE = "https://www.googleapis.com/auth/monitoring.read";
-  var CLIENT_ID = A.config.googleClientId || "", PROJECT = (A.config.firebase || {}).projectId || "";
-  var gToken = null, gClient = null, use = null, useErr = "", useBusy = false;
-
+  // 숫자를 이 화면으로 직접 가져오는 구글 기능(Cloud Monitoring)은 결제 등록이 필요해서, 무료로 볼 수 있는 Firebase 화면을 열어요.
+  // 그냥 열면 첫 번째 구글 계정으로 열려 '권한 없음'이 나올 수 있어서 계정 고르기를 거쳐요.
+  $("useLink").href = "https://accounts.google.com/AccountChooser?continue=" + encodeURIComponent(
+    "https://console.firebase.google.com/project/" + encodeURIComponent((A.config.firebase || {}).projectId || "") + "/firestore/databases/-default-/usage");
   function renderUsage() {
-    $("useOn").hidden = !use;
-    if (use) {
-      setMeter("mw", use.w, QUOTA.w);
-      setMeter("mr", use.r, QUOTA.r);
-      $("useNote").textContent = A.clock(use.at) + " 기준 (최대 4분쯤 늦어요) · " + A.clock(A.quotaWindow(use.at).reset) + "쯤 초기화";
-    }
-    var ready = A.demo || !!CLIENT_ID;
-    $("useMsg").textContent = !ready ? "공식 사용량을 보려면 처음 한 번 구글 연결 준비가 필요해요. README의 ‘Firebase 공식 사용량 연결’을 따라 해 주세요."
-      : A.demo ? "예시 숫자예요." : use || gToken ? "" : "Firebase 프로젝트 주인의 구글 계정으로 연결하면 오늘 사용량이 나와요.";
-    $("useMsg").hidden = !$("useMsg").textContent;
-    $("useErr").textContent = useErr;
-    $("useErr").hidden = !useErr;
-    $("useBtnBox").hidden = !ready || A.demo || !!gToken;
-    $("useBtn").disabled = useBusy;
-    $("useBtn").textContent = use ? "다시 연결" : "구글 계정으로 공식 사용량 보기";
-  }
-
-  // 오늘 한도가 시작된 뒤부터 지금까지의 합계 하나만 받아와요
-  function metricSum(name) {
-    var end = Math.floor(A.now() / 60000) * 60000;
-    var sec = Math.max(60, Math.floor((end - A.quotaWindow(end).start) / 60000) * 60);
-    var q = {
-      filter: 'metric.type="firestore.googleapis.com/document/' + name + '"',
-      "interval.startTime": new Date(end - sec * 1000).toISOString(),
-      "interval.endTime": new Date(end).toISOString(),
-      "aggregation.alignmentPeriod": sec + "s",
-      "aggregation.perSeriesAligner": "ALIGN_SUM",
-      "aggregation.crossSeriesReducer": "REDUCE_SUM"
-    };
-    var url = "https://monitoring.googleapis.com/v3/projects/" + encodeURIComponent(PROJECT) + "/timeSeries?" +
-      Object.keys(q).map(function (k) { return k + "=" + encodeURIComponent(q[k]); }).join("&");
-    return fetch(url, { headers: { Authorization: "Bearer " + gToken }, cache: "no-store" }).then(function (r) {
-      return r.json().catch(function () { return {}; }).then(function (j) {
-        if (!r.ok) throw { status: r.status, text: JSON.stringify(j) };
-        var sum = 0;
-        (j.timeSeries || []).forEach(function (t) {
-          (t.points || []).forEach(function (p) { sum += Number(p.value.int64Value || p.value.doubleValue || 0); });
-        });
-        return sum;
-      });
+    var n = $("useNote");
+    n.textContent = "";
+    n.appendChild(A.el("b", null, "하루 무료 한도"));
+    ["읽기 " + fmt(QUOTA.r) + "회 · 쓰기 " + fmt(QUOTA.w) + "회", "매일 " + A.clock(A.quotaWindow(A.now()).reset) + "쯤 0으로 초기화돼요."].forEach(function (t) {
+      n.appendChild(A.el("br"));
+      n.appendChild(document.createTextNode(t));
     });
   }
-  // 같은 값을 옛 이름(read_count)과 새 이름(read_ops_count) 두 가지로 알려줘요. 하나가 비어 있을 수 있어서 큰 쪽을 써요.
-  function metric(kind) {
-    return Promise.all([metricSum(kind + "_count"), metricSum(kind + "_ops_count")]).then(function (v) { return Math.max(v[0], v[1]); });
-  }
-  function useErrText(e) {
-    if (e.status === 401) return "구글 연결 시간이 끝났어요. 다시 연결해 주세요.";
-    if (e.status === 403 && /SERVICE_DISABLED|has not been used/.test(e.text)) return "구글 클라우드에서 Cloud Monitoring API를 아직 안 켰어요. README의 ‘Firebase 공식 사용량 연결’ 1번을 확인해 주세요.";
-    if (e.status === 403) return "이 구글 계정은 사용량을 볼 권한이 없어요. Firebase 프로젝트 주인 계정으로 다시 연결해 주세요.";
-    return "사용량을 불러오지 못했어요. 잠시 뒤 다시 시도할게요.";
-  }
-  function loadUsage() {
-    if (!gToken || useBusy) return;
-    useBusy = true;
-    renderUsage();
-    Promise.all([metric("write"), metric("read")]).then(function (v) {
-      use = { w: v[0], r: v[1], at: A.now() };
-      useErr = "";
-    }, function (e) {
-      useErr = useErrText(e);
-      if (e.status === 401 || e.status === 403) gToken = null;
-    }).then(function () { useBusy = false; renderUsage(); });
-  }
-  function initGoogle() {
-    if (gClient || A.demo || !CLIENT_ID) return Promise.resolve();
-    return A.loadScript("https://accounts.google.com/gsi/client").then(function () {
-      if (gClient) return;
-      gClient = google.accounts.oauth2.initTokenClient({
-        client_id: CLIENT_ID,
-        scope: USE_SCOPE,
-        callback: function (t) {
-          if (!t || !t.access_token || !google.accounts.oauth2.hasGrantedAllScopes(t, USE_SCOPE)) {
-            useErr = "사용량 보기 권한을 허용해야 볼 수 있어요. 다시 연결해 주세요.";
-            renderUsage();
-            return;
-          }
-          gToken = t.access_token;
-          useErr = "";
-          loadUsage();
-        },
-        error_callback: function (e) {
-          useErr = e && e.type === "popup_failed_to_open" ? "구글 로그인 창이 막혔어요. 이 사이트의 팝업을 허용해 주세요." : "구글 연결이 취소됐어요.";
-          renderUsage();
-        }
-      });
-    });
-  }
-  $("useBtn").addEventListener("click", function () {
-    useErr = "";
-    initGoogle().then(function () { gClient.requestAccessToken(); }, function () {
-      useErr = "구글에 연결하지 못했어요. 인터넷이나 학교 와이파이 차단을 확인해 주세요.";
-      renderUsage();
-    });
-  });
-  setInterval(function () { if (!document.hidden) loadUsage(); }, 120000);
-  if (A.demo) use = { w: 3163, r: 9870, at: Date.now() };
   renderUsage();
 
   // 하루 예상: 태블릿마다 업로드 주기 + 단계가 바뀔 때(시간당 5번으로 가정), 최악은 minSendSec마다 계속 보내는 경우
@@ -752,8 +629,7 @@
       renderSettings(curList);
     });
   });
-  if (A.demo) $("fbConsoleBox").hidden = true;
-  else $("fbConsole").href = "https://console.firebase.google.com/project/" + encodeURIComponent(PROJECT) + "/firestore";
+
 
   function setTally(id, n, s) { var t = $(id); t.querySelector("b").textContent = n; t.dataset.s = s; }
 
@@ -939,7 +815,6 @@
   function startData() {
     if (started) return;
     started = true;
-    initGoogle().catch(function () {});   // 버튼을 누르면 바로 창이 뜨게 미리 받아 둬요
     unsubs.push(store.onStatus(function (m) { statusMap = m; render(); }, function () { toast("상태를 불러오지 못했어요"); }));
     unsubs.push(store.onDevices(function (m) { devMap = m; render(); }, function () { toast("태블릿 정보를 불러오지 못했어요. 다시 로그인해 주세요."); }));
     unsubs.push(store.onRooms(function (m) { infoMap = m; gotInfo = true; A.applySettings(m[A.SETTINGS_ID]); render(); }, function () { toast("교실 목록을 불러오지 못했어요. 새로고침해 주세요."); }));
@@ -951,7 +826,6 @@
     clearInterval(tickTimer);
     started = false;
     gotInfo = false;
-    if (!A.demo) { gToken = null; use = null; useErr = ""; renderUsage(); }   // 로그아웃하면 구글 연결도 같이 끊어요
   }
 
   render();
